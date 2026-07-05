@@ -10,7 +10,7 @@ import {
 } from '../lib/cycle-math';
 import { PHASES } from '../types';
 import { exportFile } from '../lib/export-file';
-import { mirrorToDurable } from '../lib/durable-storage';
+import { persistDurable } from '../lib/durable-storage';
 
 const STORAGE_KEY = 'cycle-tracker-calendar-v4';
 
@@ -93,9 +93,7 @@ function loadCycles(): Cycle[] {
 
 function saveCycles(cycles: Cycle[]) {
   try {
-    const serialized = JSON.stringify(cycles);
-    localStorage.setItem(STORAGE_KEY, serialized);
-    mirrorToDurable(STORAGE_KEY, serialized);
+    persistDurable(STORAGE_KEY, JSON.stringify(cycles));
   } catch (e) {
     console.warn('Failed to persist cycles to localStorage', e);
   }
