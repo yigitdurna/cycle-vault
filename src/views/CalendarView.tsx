@@ -4,7 +4,7 @@ import { CalendarGrid } from '../components/CalendarGrid';
 import { SymptomPills } from '../components/SymptomPills';
 import { ActivePeriodBanner } from '../components/ActivePeriodBanner';
 import type { Cycle, PhaseResult, DayLog, DayLogs, CyclePhase } from '../types';
-import { fromYmd, ymd, niceShort } from '../lib/cycle-math';
+import { fromYmd, ymd, niceShort, nice, type NextPeriod } from '../lib/cycle-math';
 import { useTranslation } from '../i18n';
 
 /** Dot + border colour for the next-period banner, keyed by the current phase
@@ -25,11 +25,16 @@ interface CalendarViewProps {
   hideFertility?: boolean;
   activeCycle: Cycle | null;
   onEndCycle: () => void;
-  nextPeriod: { date: string; daysToNext: number } | null;
+  nextPeriod: NextPeriod | null;
   /** Today's UI phase — colours the next-period banner per the legend. */
   currentPhase: CyclePhase;
   /** Non-null when picking the end date for a period that starts on this day. */
   selectionStart: string | null;
+  /** True when that start is already saved as an ongoing period (the normal
+   *  case); false only when back-filling a period before a later one. */
+  selectionSaved: boolean;
+  /** Open the log sheet to add a missed (already finished) period. */
+  onLogMissed: () => void;
   onRangeSelect: (date: string) => void;
   onStillOngoing: () => void;
   onCancelSelection: () => void;
@@ -38,7 +43,7 @@ interface CalendarViewProps {
 export function CalendarView({
   getPhaseForDate, dayLogs, onDayTap, todayLog, onUpdateTodayLog, hideFertility = false,
   activeCycle, onEndCycle, nextPeriod, currentPhase,
-  selectionStart, onRangeSelect, onStillOngoing, onCancelSelection,
+  selectionStart, selectionSaved, onLogMissed, onRangeSelect, onStillOngoing, onCancelSelection,
 }: CalendarViewProps) {
   const { t, locale } = useTranslation();
   const selecting = selectionStart !== null;
@@ -56,7 +61,24 @@ export function CalendarView({
       {!selecting && activeCycle && (
         <ActivePeriodBanner activeCycle={activeCycle} onEndCycle={onEndCycle} />
       )}
-      {!selecting && !activeCycle && nextPeriod && (
+      {/* More than a whole cycle with nothing logged: stop counting "overdue by
+          N days" (a period was almost certainly missed, not late) and offer to
+          add it instead. */}
+      {!selecting && !activeCycle && nextPeriod && nextPeriod.stale && (
+        <button
+          onClick={onLogMissed}
+          className={`w-full text-left glass rounded-2xl p-4 flex items-center gap-3 border ${phaseStyle.border}`}
+        >
+          <span className={`inline-flex rounded-full h-3 w-3 shrink-0 ${phaseStyle.dot}`} />
+          <div>
+            <p className="text-sm font-semibold">
+              {t('calendar.noPeriodSince', { date: nice(nextPeriod.lastStart, locale) })}
+            </p>
+            <p className="text-xs text-ink/55 mt-0.5">{t('calendar.noPeriodSinceHint')}</p>
+          </div>
+        </button>
+      )}
+      {!selecting && !activeCycle && nextPeriod && !nextPeriod.stale && (
         <div className={`glass rounded-2xl p-4 flex items-center gap-3 border ${phaseStyle.border}`}>
           {/* Pulsing dot — mirrors the in-progress banner's "live" feel, but
               coloured by the current phase so red stays exclusive to a period. */}
@@ -81,9 +103,15 @@ export function CalendarView({
       {selecting && (
         <div className="rounded-3xl p-4 bg-accent/15 border border-accent/30 flex items-center gap-3">
           <div className="flex-1">
-            <div className="text-sm font-semibold text-accent">{t('calendar.pickEndDate')}</div>
+            <div className="text-sm font-semibold text-accent">
+              {selectionSaved
+                ? t('calendar.periodSaved', { date: niceShort(selectionStart!, locale) })
+                : t('calendar.pickEndDate')}
+            </div>
             <div className="text-xs text-ink/65 mt-0.5">
-              {t('calendar.periodStartingTap', { date: niceShort(selectionStart!, locale) })}
+              {selectionSaved
+                ? t('calendar.periodSavedTap')
+                : t('calendar.periodStartingTap', { date: niceShort(selectionStart!, locale) })}
             </div>
           </div>
           <button
@@ -94,7 +122,7 @@ export function CalendarView({
           </button>
           <button
             onClick={onCancelSelection}
-            aria-label={t('common.cancel')}
+            aria-label={selectionSaved ? t('calendar.undoStart') : t('common.cancel')}
             className="w-8 h-8 rounded-full bg-ink/[0.06] flex items-center justify-center"
           >
             <X size={15} />

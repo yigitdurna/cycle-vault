@@ -10,13 +10,13 @@ import { CycleHistoryPanel } from '../components/CycleHistoryPanel';
 import { UpcomingCyclesPanel } from '../components/UpcomingCyclesPanel';
 import type { PhaseInfo, PhaseResult, Insight, CyclePhase } from '../types';
 import type { Cycle } from '../types';
-import { getCycleStats, type UpcomingPeriod } from '../lib/cycle-math';
+import { getCycleStats, type UpcomingPeriod, type NextPeriod } from '../lib/cycle-math';
 import { useTranslation } from '../i18n';
 
 interface HomeViewProps {
   todayPhase: PhaseResult | null;
   todayUIPhase: PhaseInfo;
-  nextPeriod: { date: string; daysToNext: number } | null;
+  nextPeriod: NextPeriod | null;
   cycleDay: number | null;
   cycles: Cycle[];
   todayInsights: Insight[];
@@ -44,6 +44,18 @@ export function HomeView({ todayPhase, todayUIPhase, nextPeriod, cycleDay, cycle
 
   const hasCycles = cycles.length > 0;
 
+  // Next-period card: a countdown, "N days late" while plausibly overdue, and
+  // nothing once the estimate is stale (a period went unlogged) — never a
+  // negative number.
+  let nextPeriodValue = '—';
+  if (hasCycles && nextPeriod && !nextPeriod.stale) {
+    nextPeriodValue = nextPeriod.daysToNext >= 0
+      ? t('home.nextPeriodDay', { count: nextPeriod.daysToNext })
+      : t('home.nextPeriodLate', { count: -nextPeriod.daysToNext });
+  }
+  // "Cycle day 89" is meaningless once periods have gone unlogged.
+  const cycleDayStale = !!nextPeriod?.stale && !activeCycle;
+
   // Replace static phase description with personalized one when available
   const personalDesc = getPhaseDescription(todayUIPhase.name);
 
@@ -62,12 +74,12 @@ export function HomeView({ todayPhase, todayUIPhase, nextPeriod, cycleDay, cycle
       <div className="w-full flex gap-4 mt-12">
         <StatCard
           label={t('home.nextPeriod')}
-          value={hasCycles && nextPeriod ? t('home.nextPeriodDay', { count: nextPeriod.daysToNext }) : '—'}
+          value={nextPeriodValue}
           icon={CalendarIcon}
         />
         <StatCard
           label={t('home.cycleDay')}
-          value={hasCycles && cycleDay ? t('home.cycleDayValue', { day: cycleDay }) : '—'}
+          value={hasCycles && cycleDay && !cycleDayStale ? t('home.cycleDayValue', { day: cycleDay }) : '—'}
           icon={Droplets}
         />
       </div>

@@ -10,7 +10,8 @@ interface CycleRingProps {
 
 export function CycleRing({ day, totalDays, phaseInfo }: CycleRingProps) {
   const { t } = useTranslation();
-  const percentage = (day / totalDays) * 100;
+  // Clamp: past the expected cycle length the ring is simply full.
+  const percentage = Math.min(100, (day / totalDays) * 100);
   const radius = 120;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (percentage / 100) * circumference;

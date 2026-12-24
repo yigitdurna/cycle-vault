@@ -76,6 +76,23 @@ function median(arr: number[]): number {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
+/**
+ * Drop start-to-start gaps that are almost certainly an UNLOGGED period rather
+ * than a real cycle. A gap counts as "skipped" when it is both longer than 45
+ * days and more than 1.6× the typical length — where "typical" is the median of
+ * the OTHER gaps, or `fallback` when there are none. Without this a single
+ * forgotten month (e.g. gaps of 29 and 57 days) drags the median far from the
+ * real cycle and pushes every later prediction weeks out. Genuinely long but
+ * consistent cycles survive, because their neighbours are long too.
+ */
+export function plausibleCycleLens(lens: number[], fallback = 28): number[] {
+  return lens.filter((len, i) => {
+    const others = lens.filter((_, j) => j !== i);
+    const ref = others.length ? median(others) : fallback;
+    return !(len > 45 && len > ref * 1.6);
+  });
+}
+
 export interface CycleStats {
   med: number;
   starts: string[];
@@ -87,7 +104,8 @@ export function getCycleStats(cycles: Cycle[], fallback = 28): CycleStats | null
   const starts = sorted.map(c => c.start);
   const lens = cycleLens(starts);
   // Use only the most recent 6 cycle lengths — recent cycles are more predictive
-  const recentLens = lens.slice(-Math.min(6, lens.length));
+  // — minus gaps that are really an unlogged period (see plausibleCycleLens).
+  const recentLens = plausibleCycleLens(lens.slice(-Math.min(6, lens.length)), fallback);
   const med = recentLens.length ? Math.round(median(recentLens)) : fallback;
   return { med, starts };
 }
@@ -202,7 +220,23 @@ export function getPhaseForDate(dateStr: string, cycles: Cycle[], fallback = 28)
 
 // --- Next Period Calculation (from renderDashboard) ---
 
-export function getNextPeriodDate(cycles: Cycle[], fallback = 28): { date: string; daysToNext: number } | null {
+export interface NextPeriod {
+  /** First predicted start after the last recorded period, "YYYY-MM-DD". */
+  date: string;
+  /** Days from today to `date` (negative when overdue). */
+  daysToNext: number;
+  /** Start of the last recorded period the prediction is anchored on. */
+  lastStart: string;
+  /**
+   * True when the prediction is more than one whole cycle overdue. At that
+   * point "overdue by 59 days" is no longer information about the body — a
+   * period has almost certainly gone unlogged — so the UI stops counting up
+   * and instead says nothing has been logged since `lastStart`.
+   */
+  stale: boolean;
+}
+
+export function getNextPeriodDate(cycles: Cycle[], fallback = 28): NextPeriod | null {
   const stats = getCycleStats(cycles, fallback);
   if (!stats) return null;
 
@@ -223,7 +257,7 @@ export function getNextPeriodDate(cycles: Cycle[], fallback = 28): { date: strin
   if (stats.starts.some(s => s > anchorStart)) return null;
 
   const daysToNext = diff(nextStart, todayYmd);
-  return { date: nextStart, daysToNext };
+  return { date: nextStart, daysToNext, lastStart: anchorStart, stale: -daysToNext > stats.med };
 }
 
 export interface UpcomingPeriod {
@@ -312,7 +346,7 @@ export function getCycleHistoryStats(cycles: Cycle[]): CycleHistoryStats {
   // Headline stats use RECENT cycles (last 6), matching the prediction engine
   // and clinical practice (regularity is judged over recent cycles), so one old
   // outlier cycle no longer dominates the average or the regularity badge.
-  const recentLens = lens.slice(-6);
+  const recentLens = plausibleCycleLens(lens.slice(-6));
 
   const medianCycle = recentLens.length ? Math.round(median(recentLens)) : null;
   const shortestCycle = recentLens.length ? Math.min(...recentLens) : null;

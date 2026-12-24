@@ -59,8 +59,16 @@ export function planNotifications(
 
   if (stats && next) {
     const med = stats.med;
+    // When the first predicted period is already in the past (overdue / a period
+    // went unlogged), roll forward to the estimates that are still ahead instead
+    // of planning only past dates — otherwise reminders silently stop for good
+    // once the user is more than a cycle behind. `k0` is the first estimated
+    // cycle whose "did it start?" prompt (the day after) hasn't fired yet.
+    const today = fromYmd(ymd(now));
+    const daysPast = Math.round((today.getTime() - fromYmd(next.date).getTime()) / 86_400_000);
+    const k0 = daysPast > 1 ? Math.ceil((daysPast - 1) / med) : 0;
     for (let ci = 0; ci < 2; ci++) {
-      const startStr = ci === 0 ? next.date : ymd(addDays(fromYmd(next.date), med));
+      const startStr = ymd(addDays(fromYmd(next.date), med * (k0 + ci)));
       const start = fromYmd(startStr);
       const periodLen = PERIOD_LEN_DEFAULT;
 

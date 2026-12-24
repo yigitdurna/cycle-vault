@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Droplets, Moon, Zap, Frown, Pencil, Check, Play, Square } from 'lucide-react';
-import { nice, ymd } from '../lib/cycle-math';
+import { nice, ymd, diff } from '../lib/cycle-math';
+import { STALE_OPEN_DAYS } from '../hooks/useCycles';
 import { SymptomPills } from './SymptomPills';
 import { useTranslation } from '../i18n';
 import type { Cycle, DayLog, MoodValue, Severity, SleepQuality, FlowLevel } from '../types';
@@ -88,8 +89,14 @@ export function DayDetailSheet({ open, date, log, phaseName, phaseColor, activeC
   // active one on this day. Can't start a period on a future day — an "ongoing"
   // period that starts in the future yields negative/zero day counts and the
   // hook would reject it anyway.
-  const canStartPeriod = !activeCycle && !dateInRecordedPeriod && date <= ymd(new Date());
-  const canEndPeriod = !!activeCycle && date >= activeCycle.start;
+  //
+  // An open period that began STALE_OPEN_DAYS or more before this date was
+  // never ended. Offer to start a NEW period here (the old one is closed
+  // automatically) rather than "end" a weeks-long period on this day — leaving
+  // it open used to block every later period from being logged.
+  const staleActive = !!activeCycle && !!date && diff(date, activeCycle.start) >= STALE_OPEN_DAYS;
+  const canStartPeriod = (!activeCycle || staleActive) && !dateInRecordedPeriod && date <= ymd(new Date());
+  const canEndPeriod = !!activeCycle && date >= activeCycle.start && !staleActive;
 
   return (
     <AnimatePresence>
@@ -251,7 +258,7 @@ export function DayDetailSheet({ open, date, log, phaseName, phaseColor, activeC
                     className="w-full py-3.5 rounded-2xl bg-menstrual text-white font-semibold text-sm flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
                   >
                     <Play size={14} />
-                    {t('sheet.startPeriodHere')}
+                    {t(staleActive ? 'sheet.startNewPeriodHere' : 'sheet.startPeriodHere')}
                   </button>
                 )}
                 {canEndPeriod && (

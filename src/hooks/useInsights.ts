@@ -8,6 +8,7 @@ import {
   getPhaseForDay,
 } from '../lib/insights';
 import type { TFunc, Locale } from '../i18n';
+import { ymd } from '../lib/cycle-math';
 
 // `t`/`locale` are passed in (not read from context) because this hook is
 // called in App's body, which sits above App's own LocaleContext.Provider — so
@@ -31,7 +32,8 @@ export function useInsights(logs: DayLogs, cycles: Cycle[], todayLog: DayLog | u
   }, [logs, cycles, t]);
 
   const todayInsights = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    // Local calendar day — toISOString() is UTC and is a day off near midnight.
+    const today = ymd(new Date());
     const phase = getPhaseForDay(today, cycles) ?? 'Follicular';
     return getTodayInsights(todayLog, logs, cycles, phase, t, locale);
   }, [logs, cycles, todayLog, t, locale]);

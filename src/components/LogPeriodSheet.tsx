@@ -16,6 +16,8 @@ interface LogPeriodSheetProps {
   /** All recorded cycles — used to dim/disable days that fall inside an
    *  existing cycle so an interactive add/edit can't silently drop data. */
   cycles: Cycle[];
+  /** Open on the two-date "Log Period" tab (adding a missed, finished period). */
+  preferLog?: boolean;
   onSave: (start: string, end: string | null) => void;
   onEndCycle: (end: string) => void;
   onClose: () => void;
@@ -50,7 +52,7 @@ const SAVE_KEYS: Record<SheetMode, string> = {
   edit: 'saveEdit',
 };
 
-export function LogPeriodSheet({ open, editingCycle, activeCycle, cycles, onSave, onEndCycle, onClose }: LogPeriodSheetProps) {
+export function LogPeriodSheet({ open, editingCycle, activeCycle, cycles, preferLog = false, onSave, onEndCycle, onClose }: LogPeriodSheetProps) {
   const { t, locale } = useTranslation();
   const [mode, setMode] = useState<SheetMode>('start');
   const [start, setStart] = useState<Date | null>(null);
@@ -58,7 +60,7 @@ export function LogPeriodSheet({ open, editingCycle, activeCycle, cycles, onSave
 
   useEffect(() => {
     if (open) {
-      const nextMode: SheetMode = editingCycle ? 'edit' : activeCycle ? 'end' : 'start';
+      const nextMode: SheetMode = editingCycle ? 'edit' : activeCycle ? 'end' : preferLog ? 'log' : 'start';
       setMode(nextMode);
       if (editingCycle) {
         setStart(fromYmd(editingCycle.start));
@@ -68,6 +70,7 @@ export function LogPeriodSheet({ open, editingCycle, activeCycle, cycles, onSave
         setEnd(null);
       }
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- preferLog only matters at open
   }, [editingCycle, activeCycle, open]);
 
   const todayStr = ymd(new Date());

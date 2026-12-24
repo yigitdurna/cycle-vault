@@ -1,10 +1,10 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './lib/utils';
 import { useCycles } from './hooks/useCycles';
 import { useDayLogs } from './hooks/useDayLogs';
 import { useSettings } from './hooks/useSettings';
-import { getCycleStats, ymd, getUpcomingPeriods } from './lib/cycle-math';
+import { getCycleStats, ymd, getUpcomingPeriods, nice } from './lib/cycle-math';
 import { NavBar, type Tab } from './components/NavBar';
 import { HomeView } from './views/HomeView';
 import { CalendarView } from './views/CalendarView';
@@ -29,9 +29,25 @@ export default function App() {
   // When set, the calendar is in "pick the end date" mode for a new period
   // whose start the user just chose. Guided start→end logging, no top button.
   const [pendingStart, setPendingStart] = useState<string | null>(null);
+  // True when that start is ALREADY saved as an ongoing period (the normal
+  // case). False only when back-filling a period that sits before a later
+  // recorded one, where an open-ended cycle would overlap it.
+  const [pendingSaved, setPendingSaved] = useState(false);
+  // Log sheet opened to add a missed, already-finished period (two dates).
+  const [logSheetPreferLog, setLogSheetPreferLog] = useState(false);
+  // Transient notice — tells the user when an entry was refused or adjusted.
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 9000);
+    return () => clearTimeout(id);
+  }, [notice]);
 
   const handleTabChange = (tab: Tab) => {
-    setPendingStart(null); // cancel any in-progress period selection
+    // Leave end-date selection. A start that was already saved stays saved as
+    // an ongoing period — switching tabs must never discard a logged period.
+    setPendingStart(null);
+    setPendingSaved(false);
     setActiveTab(tab);
   };
 
@@ -42,6 +58,7 @@ export default function App() {
     cycles,
     activeCycle,
     addCycle,
+    startPeriod,
     updateCycle,
     deleteCycle,
     endCycle,
@@ -61,12 +78,21 @@ export default function App() {
 
   // Keep on-device reminders in sync (no-op on web). "Yes, log it" on the
   // "did your period start?" notification starts a period on the predicted day.
+  // Announce when starting a period closed an older one that was never ended.
+  const announceStart = useCallback((r: ReturnType<typeof startPeriod>) => {
+    if (r.ok && r.closedPrevious) {
+      setNotice(t('notice.closedPrevious', {
+        start: nice(r.closedPrevious.start, locale),
+        end: nice(r.closedPrevious.end as string, locale),
+      }));
+    }
+  }, [t, locale]);
+
   useNotifications(cycles, notifications, hideFertility, customCycleLength ?? 28, (start) => {
-    // "Yes, log it" on a "did your period start?" notification. Ignore it when a
-    // period is already being tracked — opening a second cycle would delete the
-    // current one (see useCycles.addCycle) and the prompt is stale anyway.
-    if (activeCycle) return;
-    addCycle(start, null);
+    // "Yes, log it" on a "did your period start?" notification. startPeriod
+    // refuses when a period is genuinely being tracked (the prompt is stale),
+    // but closes a forgotten weeks-old open period first so this one is saved.
+    announceStart(startPeriod(start));
   }, locale);
 
   const { getPhaseDescription, todayInsights, insights, hasEnoughData } = useInsights(allLogs, cycles, todayLog, t, locale);
@@ -83,7 +109,7 @@ export default function App() {
     const parts: string[] = [t('share.summaryHeader')];
     if (cycleDay) parts.push(t('share.summaryCycleDay', { day: cycleDay }));
     if (todayPhase) parts.push(t('share.summaryPhase', { phase: phaseName(t, phaseTypeToUI(todayPhase.type, hideFertility)) }));
-    if (nextPeriod) parts.push(t('share.summaryNextPeriod', { count: nextPeriod.daysToNext }));
+    if (nextPeriod && nextPeriod.daysToNext >= 0) parts.push(t('share.summaryNextPeriod', { count: nextPeriod.daysToNext }));
     if (todayLog) {
       if (todayLog.mood?.length) {
         parts.push(t('share.summaryMood', { value: todayLog.mood.map(m => t(`symptoms.mood${capitalizeFirst(m)}`)).join(', ') }));
@@ -126,32 +152,71 @@ export default function App() {
   // Guided period logging from the calendar: a date tapped as "start" enters
   // end-selection mode; the next tap (>= start) commits both atomically. An
   // earlier tap re-anchors the start; "still ongoing" leaves the end open.
-  const beginPeriodSelection = (start: string) => { setPendingStart(start); setDetailDate(null); };
+  //
+  // The start is SAVED IMMEDIATELY as an ongoing period: on day one nobody
+  // knows the end date, and requiring a second tap meant that closing the app
+  // or switching tabs silently discarded the period. The only exception is
+  // back-filling a period before a later recorded one (an open-ended cycle
+  // would overlap it), which keeps the two-tap start→end flow.
+  const beginPeriodSelection = (start: string) => {
+    setDetailDate(null);
+    const laterRecorded = cycles.some(c => c.end !== null && c.end >= start);
+    if (laterRecorded) {
+      setPendingStart(start);
+      setPendingSaved(false);
+      return;
+    }
+    const result = startPeriod(start);
+    if (!result.ok) { setNotice(t('notice.overlap')); return; }
+    announceStart(result);
+    setPendingStart(start);
+    setPendingSaved(true);
+  };
+  const endSelection = () => { setPendingStart(null); setPendingSaved(false); };
   const handleRangeSelect = (date: string) => {
     if (!pendingStart) return;
-    if (date < pendingStart) { setPendingStart(date); return; }
+    if (date < pendingStart) {
+      // Re-anchor the start to the earlier day.
+      if (pendingSaved && !updateCycle(pendingStart, date, null)) {
+        setNotice(t('notice.overlap'));
+        return;
+      }
+      setPendingStart(date);
+      return;
+    }
     // The end date can't be in the future — the calendar dims future days, but
     // guard here too (a future end would break day counts). Ignore the tap.
     if (date > ymd(new Date())) return;
-    addCycle(pendingStart, date);
-    setPendingStart(null);
+    const ok = pendingSaved
+      ? updateCycle(pendingStart, pendingStart, date)
+      : addCycle(pendingStart, date);
+    if (!ok) setNotice(t('notice.overlap'));
+    endSelection();
   };
+  // "Still ongoing": the period is already saved as ongoing — just leave.
   const handleStillOngoing = () => {
-    if (pendingStart) addCycle(pendingStart, null);
-    setPendingStart(null);
+    if (pendingStart && !pendingSaved && !addCycle(pendingStart, null)) {
+      setNotice(t('notice.overlap'));
+    }
+    endSelection();
+  };
+  // ✕: undo. Removes the period this selection just started.
+  const handleCancelSelection = () => {
+    if (pendingStart && pendingSaved) deleteCycle(pendingStart);
+    endSelection();
   };
 
   const openEditSheet = (cycle: Cycle) => {
+    setLogSheetPreferLog(false);
     setEditingCycle(cycle);
     setLogSheetOpen(true);
   };
 
   const handleLogSave = (start: string, end: string | null) => {
-    if (editingCycle) {
-      updateCycle(editingCycle.start, start, end);
-    } else {
-      addCycle(start, end);
-    }
+    const ok = editingCycle
+      ? updateCycle(editingCycle.start, start, end)
+      : addCycle(start, end);
+    if (!ok) setNotice(t('notice.overlap'));
     setLogSheetOpen(false);
     setEditingCycle(null);
   };
@@ -215,6 +280,7 @@ export default function App() {
               activeCycle={activeCycle}
               upcomingPeriods={upcomingPeriods}
               onEndCycle={() => {
+                setLogSheetPreferLog(false);
                 setEditingCycle(null);
                 setLogSheetOpen(true);
               }}
@@ -231,13 +297,15 @@ export default function App() {
               onUpdateTodayLog={handleUpdateLog}
               hideFertility={hideFertility}
               activeCycle={activeCycle}
-              onEndCycle={() => { setEditingCycle(null); setLogSheetOpen(true); }}
+              onEndCycle={() => { setLogSheetPreferLog(false); setEditingCycle(null); setLogSheetOpen(true); }}
               nextPeriod={nextPeriod}
               currentPhase={todayUIPhase.name}
               selectionStart={pendingStart}
+              selectionSaved={pendingSaved}
+              onLogMissed={() => { setLogSheetPreferLog(true); setEditingCycle(null); setLogSheetOpen(true); }}
               onRangeSelect={handleRangeSelect}
               onStillOngoing={handleStillOngoing}
-              onCancelSelection={() => setPendingStart(null)}
+              onCancelSelection={handleCancelSelection}
             />
           )}
 
@@ -293,6 +361,7 @@ export default function App() {
         editingCycle={editingCycle}
         activeCycle={activeCycle}
         cycles={cycles}
+        preferLog={logSheetPreferLog}
         onSave={handleLogSave}
         onEndCycle={(end) => {
           endCycle(end);
@@ -300,6 +369,24 @@ export default function App() {
         }}
         onClose={() => { setLogSheetOpen(false); setEditingCycle(null); }}
       />
+
+      {/* Transient notice (above sheets). Tap to dismiss. */}
+      <AnimatePresence>
+        {notice && (
+          <motion.button
+            key="notice"
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            onClick={() => setNotice(null)}
+            role="status"
+            aria-label={`${notice} — ${t('notice.dismiss')}`}
+            className="fixed top-[max(1rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[200] w-[90%] max-w-sm rounded-2xl bg-ink text-bg text-sm leading-snug px-4 py-3 shadow-lg text-left"
+          >
+            {notice}
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       <DayDetailSheet
         open={detailDate !== null}

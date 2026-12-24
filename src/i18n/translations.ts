@@ -87,6 +87,9 @@ export const translations = {
     // StatCard value: next-period countdown. Plural-sensitive.
     nextPeriodDayOne: { en: '{count} Day', tr: '{count} gün', de: '{count} Tag' },
     nextPeriodDayOther: { en: '{count} Days', tr: '{count} gün', de: '{count} Tage' },
+    // StatCard value when the predicted period is overdue (count is positive).
+    nextPeriodLateOne: { en: '{count} day late', tr: '{count} gün gecikti', de: '{count} Tag überfällig' },
+    nextPeriodLateOther: { en: '{count} days late', tr: '{count} gün gecikti', de: '{count} Tage überfällig' },
 
     // StatCard value: current cycle day
     cycleDayValue: { en: 'Day {day}', tr: '{day}. gün', de: 'Tag {day}' },
@@ -194,6 +197,18 @@ export const translations = {
     nextPeriodInOne: { en: 'Next period in {count} day', tr: 'Sonraki regl {count} gün içinde', de: 'Nächste Periode in {count} Tag' },
     nextPeriodInOther: { en: 'Next period in {count} days', tr: 'Sonraki regl {count} gün içinde', de: 'Nächste Periode in {count} Tagen' },
     around: { en: 'Around {date}', tr: 'Yaklaşık {date}', de: 'Etwa am {date}' },
+    // Shown instead of an ever-growing "overdue by N days" once more than a
+    // whole cycle has passed with nothing logged. The banner is a button.
+    noPeriodSince: {
+      en: 'No period logged since {date}',
+      tr: '{date} tarihinden beri regl kaydı yok',
+      de: 'Seit {date} keine Periode erfasst',
+    },
+    noPeriodSinceHint: {
+      en: 'Tap to add a missed period',
+      tr: 'Kaçırdığın regli eklemek için dokun',
+      de: 'Tippe, um eine fehlende Periode nachzutragen',
+    },
 
     // End-date selection banner
     pickEndDate: { en: 'Pick the end date', tr: 'Bitiş tarihini seç', de: 'Enddatum wählen' },
@@ -203,6 +218,14 @@ export const translations = {
       de: 'Periode beginnt am {date} — tippe den letzten Tag an, oder:',
     },
     stillOngoing: { en: 'Still ongoing', tr: 'Hâlâ devam ediyor', de: 'Läuft noch' },
+    // Same banner once the start has ALREADY been saved as an ongoing period.
+    periodSaved: { en: 'Period started {date}', tr: 'Regl {date} tarihinde başladı', de: 'Periode begann am {date}' },
+    periodSavedTap: {
+      en: 'Saved. Tap the last day once it ends, or:',
+      tr: 'Kaydedildi. Bittiğinde son güne dokun ya da:',
+      de: 'Gespeichert. Tippe den letzten Tag an, sobald sie endet, oder:',
+    },
+    undoStart: { en: 'Undo', tr: 'Geri al', de: 'Rückgängig' },
   },
 
   // ---------------------------------------------------------------------------
@@ -446,6 +469,8 @@ export const translations = {
     // DayDetailSheet period actions
     startPeriodHere: { en: 'Start a period here', tr: 'Burada regl başlat', de: 'Hier eine Periode starten' },
     endPeriodOnDay: { en: 'End period on this day', tr: 'Reglini bu gün bitir', de: 'Periode an diesem Tag beenden' },
+    // Shown when an older period was never ended; starting here closes it first.
+    startNewPeriodHere: { en: 'Start a new period here', tr: 'Burada yeni regl başlat', de: 'Hier eine neue Periode starten' },
   },
 
   // ---------------------------------------------------------------------------
@@ -720,6 +745,24 @@ export const translations = {
   // ---------------------------------------------------------------------------
   // Share summary (App.tsx shareSummary) — currently concatenated, see notes.
   // ---------------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
+  // Transient notices (App toast) — tell the user when an entry was refused or
+  // adjusted instead of failing silently.
+  // ---------------------------------------------------------------------------
+  notice: {
+    overlap: {
+      en: "Not saved: those dates overlap a period you've already logged.",
+      tr: 'Kaydedilmedi: bu tarihler zaten kayıtlı bir regl ile çakışıyor.',
+      de: 'Nicht gespeichert: Diese Tage überschneiden sich mit einer bereits erfassten Periode.',
+    },
+    closedPrevious: {
+      en: 'Your earlier period (started {start}) was never ended, so it was closed on {end}. You can correct it in History.',
+      tr: '{start} tarihinde başlayan önceki reglin sonlandırılmamıştı; {end} tarihinde kapatıldı. Geçmiş bölümünden düzeltebilirsin.',
+      de: 'Deine frühere Periode (Beginn {start}) wurde nie beendet und daher am {end} abgeschlossen. Du kannst das im Verlauf korrigieren.',
+    },
+    dismiss: { en: 'Dismiss', tr: 'Kapat', de: 'Schließen' },
+  },
+
   share: {
     summaryHeader: { en: 'cycle vault summary', tr: 'cycle vault özeti', de: 'cycle vault Zusammenfassung' },
     summaryCycleDay: { en: 'Cycle day: {day}', tr: 'Döngü günü: {day}', de: 'Zyklustag: {day}' },

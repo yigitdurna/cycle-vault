@@ -4,6 +4,8 @@ import { phaseTypeToUI } from '../types';
 import {
   ymd,
   diff,
+  addDays,
+  fromYmd,
   getPhaseForDate,
   getNextPeriodDate,
   getCurrentCycleDay,
@@ -41,6 +43,53 @@ function sanitizeCycles(cycles: Cycle[]): Cycle[] {
     result.push(candidate);
   }
   return result;
+}
+
+/**
+ * An open ("ongoing") period this many days old or more is treated as one the
+ * user forgot to end. Bleeding that long is far outside a normal period, and
+ * leaving it open used to block every later period from being logged.
+ */
+export const STALE_OPEN_DAYS = 15;
+
+export interface StartPeriodResult {
+  cycles: Cycle[];
+  /** False when nothing was added (see `reason`). */
+  ok: boolean;
+  reason?: 'active' | 'overlap';
+  /** Set when a forgotten open period was closed to make room for the new one. */
+  closedPrevious?: Cycle;
+}
+
+/**
+ * PURE: start an open-ended period on `start`.
+ * - No open period → add it (refused if it would overlap a recorded cycle).
+ * - An open period that began < STALE_OPEN_DAYS before `start` → refused
+ *   ('active'): that period is genuinely still being tracked.
+ * - An older open period → it was never ended. Close it at its start + the
+ *   user's typical bleed length (average of recorded periods, default 5,
+ *   capped at 10) and open the new one, so a forgotten "End" tap can't stop
+ *   later periods from being saved. The estimated end is editable in History.
+ */
+export function applyStartPeriod(cycles: Cycle[], start: string): StartPeriodResult {
+  let next = cycles;
+  let closedPrevious: Cycle | undefined;
+  const active = cycles.find(c => c.end === null);
+  if (active) {
+    if (diff(start, active.start) < STALE_OPEN_DAYS) {
+      return { cycles, ok: false, reason: 'active' };
+    }
+    const lens = cycles.filter(c => c.end).map(c => diff(c.end as string, c.start) + 1);
+    const avg = lens.length ? Math.round(lens.reduce((a, b) => a + b, 0) / lens.length) : 5;
+    const bleed = Math.min(10, Math.max(1, avg));
+    closedPrevious = { start: active.start, end: ymd(addDays(fromYmd(active.start), bleed - 1)) };
+    next = cycles.map(c => (c === active ? closedPrevious! : c));
+  }
+  const incoming: Cycle = { start, end: null };
+  if (next.some(c => cyclesOverlap(c, incoming))) {
+    return { cycles, ok: false, reason: 'overlap' };
+  }
+  return { cycles: [...next, incoming], ok: true, closedPrevious };
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -121,7 +170,12 @@ export function useCycles(defaultCycleLength = 28, hideFertility = false) {
 
   // --- CRUD ---
 
-  const addCycle = useCallback((start: string, end: string | null) => {
+  // addCycle / updateCycle return whether the change was accepted, so callers
+  // can tell the user when an entry was refused instead of failing silently.
+  // The answer is computed against the latest state (cyclesRef); the guard
+  // inside the updater stays as the authoritative backstop.
+  const addCycle = useCallback((start: string, end: string | null): boolean => {
+    const accepted = !cyclesRef.current.some(c => cyclesOverlap(c, { start, end }));
     persist(prev => {
       // Data-loss guard: an interactive add must NEVER silently delete an
       // existing cycle. sanitizeCycles resolves overlaps by "later start wins"
@@ -136,9 +190,20 @@ export function useCycles(defaultCycleLength = 28, hideFertility = false) {
       if (prev.some(c => cyclesOverlap(c, incoming))) return prev;
       return [...prev, incoming];
     });
+    return accepted;
   }, [persist]);
 
-  const updateCycle = useCallback((oldStart: string, newStart: string, newEnd: string | null) => {
+  /** Start an open-ended period; closes a forgotten open one first if needed. */
+  const startPeriod = useCallback((start: string): StartPeriodResult => {
+    const result = applyStartPeriod(cyclesRef.current, start);
+    if (result.ok) persist(prev => applyStartPeriod(prev, start).cycles);
+    return result;
+  }, [persist]);
+
+  const updateCycle = useCallback((oldStart: string, newStart: string, newEnd: string | null): boolean => {
+    const accepted = !cyclesRef.current.some(
+      c => c.start !== oldStart && cyclesOverlap(c, { start: newStart, end: newEnd }),
+    );
     persist(prev => {
       // Same non-destructive rule as addCycle: refuse the edit if the new range
       // would overlap any cycle OTHER than the one being edited (matched by
@@ -147,6 +212,7 @@ export function useCycles(defaultCycleLength = 28, hideFertility = false) {
       if (prev.some(c => c.start !== oldStart && cyclesOverlap(c, incoming))) return prev;
       return prev.map(c => c.start === oldStart ? incoming : c);
     });
+    return accepted;
   }, [persist]);
 
   const deleteCycle = useCallback((start: string) => {
@@ -353,6 +419,7 @@ export function useCycles(defaultCycleLength = 28, hideFertility = false) {
     cycles,
     activeCycle,
     addCycle,
+    startPeriod,
     updateCycle,
     deleteCycle,
     endCycle,
